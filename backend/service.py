@@ -13,12 +13,12 @@ import time
 from datetime import datetime, timedelta
 
 import numpy as np
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from . import db
 from .attendance import LABELS, Result, evaluate
-from .models import Check, FaceTemplate, Lecture, Override, Person, Sighting, Slot
+from .models import Check, Course, FaceTemplate, Lecture, Override, Person, Sighting, Slot
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 LOOK_EVERY_S = 3  # how often a running class writes down who the camera has newly recognised
@@ -39,6 +39,7 @@ class Attendance:
         self._stop = threading.Event()  # stops the running class's seat checks
         self._quit = threading.Event()  # stops the timetable
         self._runner: threading.Thread | None = None
+        self.camera_room = ""  # the room this camera is in; only its classes run ("" = any room)
 
     # ---- who the camera may recognise ------------------------------------------------------------
     def refresh_gallery(self) -> None:
@@ -91,19 +92,27 @@ class Attendance:
         return s.scalars(select(Lecture).where(Lecture.status == "live")).first()
 
     # ---- timetable ---------------------------------------------------------------------------------
-    @staticmethod
-    def slot_at(s: Session, now: datetime) -> Slot | None:
-        t = now.time()
-        for slot in s.scalars(select(Slot).where(Slot.weekday == now.weekday()).order_by(Slot.start)):
-            if slot.start <= t < slot.end:
-                return slot
-        return None
+    def _in_camera_room(self, slot: Slot) -> bool:
+        return not self.camera_room or (slot.room or "") == self.camera_room
 
-    @staticmethod
-    def next_slot(s: Session, now: datetime) -> tuple[Slot, datetime] | None:
-        """The next timetable slot that has not started yet, with its start time."""
+    def slots_now(self, s: Session, now: datetime) -> list[Slot]:
+        t = now.time()
+        return [x for x in s.scalars(select(Slot).where(Slot.weekday == now.weekday()).order_by(Slot.start))
+                if x.start <= t < x.end and self._in_camera_room(x)]
+
+    def slot_at(self, s: Session, now: datetime) -> Slot | None:
+        """The class on now in the camera's room. With no room chosen, only when it is unambiguous."""
+        on = self.slots_now(s, now)
+        if not self.camera_room and len({x.room or "" for x in on}) > 1:
+            return None  # several rooms have classes now: the camera's room decides which one
+        return on[0] if on else None
+
+    def next_slot(self, s: Session, now: datetime) -> tuple[Slot, datetime] | None:
+        """The next class in the camera's room that has not started yet, with its start time."""
         best = None
         for slot in s.scalars(select(Slot)):
+            if not self._in_camera_room(slot):
+                continue
             start = datetime.combine(now.date() + timedelta(days=(slot.weekday - now.weekday()) % 7), slot.start)
             if start <= now:
                 start += timedelta(days=7)
@@ -233,8 +242,46 @@ class Attendance:
             "id": slot.id, "course": {"id": slot.course.id, "code": slot.course.code, "title": slot.course.title},
             "room": slot.room or "", "weekday": slot.weekday, "day": DAYS[slot.weekday],
             "start": slot.start.strftime("%H:%M"), "end": slot.end.strftime("%H:%M"),
+            "groups": slot.groups or "", "source": slot.source or "",
             "now": slot.weekday == now.weekday() and slot.start <= now.time() < slot.end,
         }
+
+    # ---- importing a timetable ---------------------------------------------------------------------------
+    def import_timetable(self, planned: dict) -> dict:
+        """Courses are added (or their titles updated) by code. Entries from an earlier import are
+        replaced; your own entries stay, and an imported class that would overlap one of them in
+        the same room is discarded."""
+        discarded = list(planned["discarded"])
+        with self._lock, db.session() as s:
+            courses = {c.code: c for c in s.scalars(select(Course))}
+            added, updated = set(), set()
+            for c in planned["classes"]:
+                course = courses.get(c.code)
+                if course is None:
+                    course = courses[c.code] = Course(code=c.code, title=c.title)
+                    s.add(course)
+                    added.add(c.code)
+                elif course.title != c.title and c.code not in added:
+                    course.title = c.title
+                    updated.add(c.code)
+            s.flush()
+            replaced = s.execute(delete(Slot).where(Slot.source == "edupage")).rowcount
+            own = list(s.scalars(select(Slot)))
+            imported = 0
+            for c in planned["classes"]:
+                clash = next((x for x in own if (x.room or "") == c.room and x.weekday == c.weekday and x.start < c.end and c.start < x.end), None)
+                if clash:
+                    discarded.append({"class": c.describe(), "reason": f"overlaps your entry {clash.course.code} in the same room"})
+                    continue
+                s.add(Slot(course_id=courses[c.code].id, room=c.room, weekday=c.weekday, start=c.start, end=c.end,
+                           groups=c.groups or None, source="edupage", external_id=c.external_id))
+                imported += 1
+            s.commit()
+        log(f"imported '{planned['name']}': {imported} classes, {len(added)} new courses, {len(discarded)} discarded")
+        self.tick()
+        return {"timetable": planned["name"], "school": planned["school"], "classes": imported, "replaced": replaced,
+                "courses_added": len(added), "courses_updated": len(updated),
+                "rooms": sorted({c.room for c in planned["classes"] if c.room}), "discarded": discarded}
 
     def lecture_info(self, lecture: Lecture, counts: dict | None = None) -> dict:
         now = datetime.now()

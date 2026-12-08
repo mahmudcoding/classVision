@@ -71,9 +71,12 @@ class Slot(Base):
     weekday: Mapped[int] = mapped_column(Integer)  # 0 = Monday ... 6 = Sunday
     start: Mapped[time] = mapped_column(Time)
     end: Mapped[time] = mapped_column(Time)
-    late_after_min: Mapped[float] = mapped_column(Float, default=10)
-    left_early_min: Mapped[float] = mapped_column(Float, default=10)
-    check_interval_s: Mapped[int] = mapped_column(Integer, default=60)
+    late_after_min: Mapped[float] = mapped_column(Float, default=10)  # (no longer used)
+    left_early_min: Mapped[float] = mapped_column(Float, default=10)  # (no longer used)
+    check_interval_s: Mapped[int] = mapped_column(Integer, default=60)  # (no longer used)
+    groups: Mapped[str | None] = mapped_column(String(300), nullable=True)  # student groups, e.g. "FME 1, FED 2"
+    source: Mapped[str | None] = mapped_column(String(20), nullable=True)  # "edupage" when imported
+    external_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     course: Mapped[Course] = relationship(back_populates="slots")
 
 

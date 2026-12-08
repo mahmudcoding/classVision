@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import config, db
+from . import config, db, edupage
 from .attendance import LABELS, OVERRIDE_STATUSES
 from .models import Course, FaceTemplate, Lecture, Override, Person, Setting, Sighting, Slot
 from .service import DAYS, Attendance, iso, log
@@ -41,6 +41,14 @@ class MergeIn(BaseModel):
 
 class AutoSaveIn(BaseModel):
     enabled: bool
+
+
+class CameraRoomIn(BaseModel):
+    room: str = Field("", max_length=40)  # "" = any room
+
+
+class EduPageIn(BaseModel):
+    school: str = Field("newuu", min_length=1, max_length=200)  # "newuu" or "newuu.edupage.org"
 
 
 class CourseIn(BaseModel):
@@ -108,6 +116,7 @@ def create_app(live=None, database_url: str | None = None) -> FastAPI:
         live.set_source(live.source, label=get_setting("camera_label", None))
     live.auto_save = get_setting("auto_save", "1") == "1"
     service = Attendance(live)
+    service.camera_room = get_setting("camera_room", "") or ""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -149,9 +158,10 @@ def create_app(live=None, database_url: str | None = None) -> FastAPI:
         if s.get(Course, slot.course_id) is None:
             raise HTTPException(404, "Course not found")
         for other in s.scalars(select(Slot).where(Slot.weekday == slot.weekday, Slot.id != (slot.id or 0))):
-            if other.start < slot.end and slot.start < other.end:  # one camera: one class at a time
-                raise HTTPException(409, f"Overlaps with {other.course.code} on {DAYS[other.weekday]} "
-                                         f"{other.start:%H:%M}-{other.end:%H:%M}")
+            same_room = (other.room or "") == (slot.room or "")
+            if same_room and other.start < slot.end and slot.start < other.end:  # a room holds one class at a time
+                raise HTTPException(409, f"Overlaps with {other.course.code} in room {other.room or '-'} on "
+                                         f"{DAYS[other.weekday]} {other.start:%H:%M}-{other.end:%H:%M}")
 
     def data_url(jpeg: bytes | None) -> str | None:
         return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode() if jpeg else None
@@ -464,12 +474,56 @@ def create_app(live=None, database_url: str | None = None) -> FastAPI:
 
     @app.get("/api/schedule/now")
     def schedule_now(s: Session = Depends(db.get_session)):
-        """The class running now (if any) and the next one in the timetable."""
+        """The class running now (if any), the next one in the camera's room, and whether the room is unclear."""
         now = datetime.now()
         lecture = service.live_lecture(s)
         nxt = service.next_slot(s, now)
-        return {"class": service.lecture_info(lecture) if lecture else None,
+        rooms_now = {x.room or "" for x in service.slots_now(s, now)}
+        return {"class": service.lecture_info(lecture) if lecture else None, "camera_room": service.camera_room,
+                "choose_room": not service.camera_room and len(rooms_now) > 1,
                 "next": {**service.slot_out(nxt[0], now), "starts_at": nxt[1].isoformat(timespec="minutes")} if nxt else None}
+
+    @app.get("/api/rooms")
+    def rooms(s: Session = Depends(db.get_session)):
+        """Rooms in the timetable."""
+        return sorted({x.room for x in s.scalars(select(Slot)) if x.room}, key=str.lower)
+
+    @app.get("/api/settings/camera-room")
+    def camera_room():
+        return {"room": service.camera_room}
+
+    @app.put("/api/settings/camera-room")
+    def set_camera_room(body: CameraRoomIn, s: Session = Depends(db.get_session)):
+        if service.live_lecture(s):
+            raise HTTPException(409, "End the running class before changing the camera's room")
+        row = s.get(Setting, "camera_room") or Setting(key="camera_room", value="")
+        row.value = body.room.strip()
+        s.add(row)
+        s.commit()
+        service.camera_room = row.value
+        log(f"camera is in room {row.value or '(any)'}")
+        service.tick()  # a class on now in this room starts at once
+        return {"room": service.camera_room}
+
+    @app.get("/api/import/edupage")
+    def edupage_school():
+        return {"school": get_setting("edupage_school", "newuu")}
+
+    @app.post("/api/import/edupage")
+    def import_edupage(body: EduPageIn, s: Session = Depends(db.get_session)):
+        """Courses and the weekly timetable from the school's EduPage site (teachers are not imported)."""
+        try:
+            school = edupage.school_name(body.school)
+            planned = edupage.plan(edupage.fetch(school))
+        except edupage.EduPageError as exc:
+            raise HTTPException(502, str(exc))
+        if not planned["classes"]:
+            raise HTTPException(422, f"No classes found in the timetable of {school}.edupage.org")
+        row = s.get(Setting, "edupage_school") or Setting(key="edupage_school", value="")
+        row.value = school
+        s.add(row)
+        s.commit()
+        return service.import_timetable(planned)
 
     # ---- classes -----------------------------------------------------------------------------------------------
     @app.get("/api/classes")

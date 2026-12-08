@@ -45,28 +45,30 @@ Continuity Camera devices since macOS 14) and passes the frames to the server.
 3. Most reliable: connect the iPhone to the Mac with a cable (tap *Trust* on the phone).
 4. Put it on a stand, landscape, screen locked, back camera facing the room.
 5. Check that macOS offers it: FaceTime › Video menu should list the iPhone camera.
-6. In ClassVision: **Camera › Find cameras**, then **Use** under the iPhone.
+6. In ClassVision: **Camera › Change**, then pick the iPhone.
 
 To pause the iPhone camera, tap **Pause** on the phone (or quit ClassVision). Tapping **Disconnect**
 removes the iPhone as a camera until you connect it to the Mac with a cable once.
 
 Plan B: any phone app that streams MJPEG over HTTP works too: paste its URL
-(e.g. `http://172.20.10.1:8080/video`) in **Camera › network stream**. On university Wi‑Fi that
+(e.g. `http://172.20.10.1:8080/video`) in **Camera › Change**, in the stream address box. On university Wi‑Fi that
 blocks devices from seeing each other, connect the Mac to the phone's hotspot.
 
 ## Live demo (5 minutes)
 
-1. **People**: with *Save new faces automatically* on, everyone the camera sees clearly for a couple
-   of seconds is saved as *Person N* with face pictures; type their names. *Same person as…* merges
-   two entries of one person, × removes a wrong picture. **Add and take face** adds someone by hand.
+1. **People**: with *Save new faces* on, everyone the camera sees clearly for a couple of seconds is
+   saved as *Person N* with face pictures; click one to type the name. *Same person as…* merges two
+   entries of one person, × removes a wrong picture. **Add person** adds someone by hand (name, then
+   the camera takes their face).
 2. **Courses**: add a course, e.g. `SE-301 Software Design`, and add the people to it.
-3. **Timetable**: add a class time for today that starts now and lasts 5 minutes. The class
-   starts by itself within seconds (a class time already under way starts at once).
+3. **Timetable**: add a class time for today that starts now and lasts 5 minutes, in the camera's
+   room (**Camera › Room**). The class starts by itself within seconds (a class time already under
+   way starts at once). **Import** loads the school's courses and class times from EduPage.
 4. **Live**: the running class, with your name on your face; anyone not in the course (the
    professors) shows as *Unknown*. Each person turns *Present* the first time the camera
    recognises them; a teammate who walks in later turns *Present* when they appear.
 5. **Classes**: the class page lists who was present and when they were first seen, manual
-   corrections (e.g. *Excused* for someone the camera missed) and **Export CSV**.
+   corrections (e.g. *Excused* for someone the camera missed) and **CSV** export.
 
 ## How it works
 
@@ -77,7 +79,8 @@ blocks devices from seeing each other, connect the Mac to the phone's hotspot.
 | Match | cosine similarity to each saved person's face samples, one face per person, threshold 0.40 | `vision/gallery.py` |
 | Track | faces followed between frames; a name is a vote over the last recognitions | `vision/tracker.py` |
 | Live view | names on recognised people, *Person N* (blue) on saved but unnamed ones, *Unknown* on everyone else | `vision/overlay.py`, `vision/live.py` |
-| Timetable | weekly class times start and end each class by themselves | `backend/service.py` |
+| Timetable | weekly class times start and end each class by themselves, in the camera's room | `backend/service.py` |
+| Import | courses and class times from the school's EduPage timetable (e.g. newuu.edupage.org); classes that overlap in the same room are discarded and listed | `backend/edupage.py` |
 | Attendance | recognised at least once during the class → present (first sighting kept); others absent | `backend/service.py`, `backend/attendance.py` |
 | API + dashboard | FastAPI + SQLite, plain HTML/JS | `backend/api.py`, `web/` |
 
@@ -107,5 +110,5 @@ uv run pytest
   non-commercial research use.
 - Data lives in `data/classvision.db` on this Mac only (not in git): names, face embeddings and
   small face pictures. Deleting a person deletes all of it. Only use it with people who agreed to
-  take part, and turn *Save new faces automatically* off before showing it to others (e.g. at a
+  take part, and turn *Save new faces* off before showing it to others (e.g. at a
   defense), or their faces are saved too.

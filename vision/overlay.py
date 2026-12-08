@@ -85,39 +85,20 @@ class Overlay:
                 name, color = "Hold still, look at the camera", ORANGE
             elif name is None:
                 if self.blur_unknown:
-                    d.rectangle([x1, y1, x2, y2], outline=GREY, width=1)
+                    d.rounded_rectangle([x1, y1, x2, y2], radius=8, outline=GREY, width=1)
                     continue
                 name, color = "Unknown", GREY
-            d.rectangle([x1, y1, x2, y2], outline=color, width=2 if color == GREY else 3)
+            d.rounded_rectangle([x1, y1, x2, y2], radius=8, outline=color, width=2 if color == GREY else 3)
             tw = d.textlength(name, font=self.f_label)
             for ly in (y1 - 34, y2 + 4):  # above the face, else below
                 rect = (x1, ly, x1 + tw + 16, ly + 30)
-                if ly >= 46 and rect[3] <= h and not any(_overlap(rect, r) for r in placed):
+                if ly >= 4 and rect[3] <= h and not any(_overlap(rect, r) for r in placed):
                     placed.append(rect)
                     d.rounded_rectangle(rect, radius=6, fill=color)
                     d.text((x1 + 8, ly + 3), name, font=self.f_label, fill=WHITE)
                     break
 
-        d.rectangle([0, 0, w, 44], fill=INK)
-        d.text((14, 10), f"ClassVision  ·  {hud.title}", font=self.f_hud, fill=WHITE)
-        right = w - 14
-        clock = datetime.now().strftime("%H:%M:%S")
-        cw = d.textlength(clock, font=self.f_hud)
-        d.text((right - cw, 10), clock, font=self.f_hud, fill=WHITE)
-        right -= cw + 16
-        for text, color, show in ((f"LIVE  {hud.live_elapsed}", RED, hud.live_elapsed), ("SEAT CHECK", ORANGE, hud.checking)):
-            if not show:
-                continue
-            tw = d.textlength(text, font=self.f_small)
-            d.rounded_rectangle([right - tw - 20, 9, right, 35], radius=13, fill=color)
-            d.text((right - tw - 10, 13), text, font=self.f_small, fill=WHITE)
-            right -= tw + 30
-
-        info = f"{hud.faces} face{'s' if hud.faces != 1 else ''}  ·  {hud.recognised} recognised  ·  {hud.fps:.0f} fps"
-        tw = d.textlength(info, font=self.f_small)
-        d.rectangle([0, h - 30, tw + 24, h], fill=INK)
-        d.text((12, h - 25), info, font=self.f_small, fill=WHITE)
-        if hud.message:
+        if hud.message:  # only when there is no picture to show (camera off, starting, missing)
             mw = d.textlength(hud.message, font=self.f_msg)
             d.text(((w - mw) / 2, h / 2 - 16), hud.message, font=self.f_msg, fill=WHITE)
         return cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
