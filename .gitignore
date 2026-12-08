@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+
+# downloaded face models and local data (face templates are personal data)
+models/
+data/
+
+# built Mac app
+macos/build/
